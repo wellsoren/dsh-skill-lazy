@@ -1,0 +1,40 @@
+{
+  "name": "dsh-skill-lazy",
+  "version": "0.1.0",
+  "description": "Load DSH skills on demand instead of injecting a skill catalog at session start",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "icon": "icon.svg",
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "Instructions.md",
+    "Instructions.en.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wellsoren/dsh-skill-lazy.git"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-bundle",
+    "skills"
+  ]
+}

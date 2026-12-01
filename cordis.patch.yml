@@ -1,0 +1,9 @@
+# dsh-skill-lazy bundle patch.
+#
+# Inserts one host row. The plugin hooks `agent/created`, and registers an
+# agent-scope `skill` tool that shadows the preset's stock `skill` tool; the
+# stock skill catalog is only published while that exact tool stays visible.
+# No shipped row is overridden, so this layer needs no ordering.
+- insert:
+    - id: dsh-skill-lazy
+      name: dsh-skill-lazy

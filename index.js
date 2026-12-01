@@ -1,0 +1,280 @@
+/**
+ * dsh-skill-lazy — expose installed skills on demand instead of injecting a
+ * skill catalog at session start.
+ *
+ * DSH's stock consumer (`@deepseek-ai/dsh-tool-skill`) publishes a durable
+ * `<available_skills>` user message before the first model request of every
+ * session. This plugin replaces that delivery model for sessions created from
+ * now on: it registers an agent-scope `skill` tool that shadows the stock
+ * `skill` tool (the stock catalog is only emitted while its own tool definition
+ * stays visible), and adds a `list_skills` tool for explicit discovery. The
+ * skill registry and every provider (filesystem roots, Office assets, user
+ * directories) stay untouched, so `skill({ name })` still loads any skill.
+ *
+ * Compatibility: only fresh sessions (`agent/created` with source `startup`)
+ * and unseeded sessions are touched. Resumed or fork-seeded agents keep the
+ * stock behavior, so a session that already published a catalog never receives
+ * a misleading replacement catalog. The `/name` gesture from the stock plugin
+ * keeps working because it does not depend on tool visibility.
+ *
+ * @module dsh-skill-lazy
+ */
+
+/** Cordis plugin name used by loader diagnostics. */
+export const name = 'skill-lazy'
+
+/** Host services this plugin needs; every one must exist for it to activate. */
+export const inject = ['agents', 'skills', 'tools', 'workingDirectory']
+
+/** Same bound the stock catalog uses for one rendered description. */
+const DESCRIPTION_MAX = 500
+
+/** Skill names are kebab-case identifiers. */
+const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** Whether a resolved skill may be loaded by the model. */
+function isModelInvocable(skill) {
+  return skill?.invocation?.modelInvocable === true
+}
+
+/** Clip one description the way the stock catalog does. */
+function clip(text) {
+  return text.length <= DESCRIPTION_MAX
+    ? text
+    : `${text.slice(0, DESCRIPTION_MAX - 3)}...`
+}
+
+/** Escape text placed inside an XML attribute. */
+function escapeAttr(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+}
+
+/** Escape prose embedded inside skill markup. */
+function escapeText(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/** Resource pointer lines for one loaded skill. */
+function resourceHint(skill) {
+  const base = skill.resourceBase
+  if (base === undefined) {
+    return [
+      `Resources for this skill are managed by provider "${escapeText(skill.provider)}".`,
+      'Load referenced resources only as needed.',
+    ]
+  }
+  switch (base.kind) {
+    case 'directory':
+      return [
+        `Base directory for this skill: ${escapeText(base.path)}`,
+        'Resolve relative paths mentioned by this skill against the base directory before using them. Load referenced resources only as needed.',
+      ]
+    case 'url':
+      return [
+        `Base URL for this skill: ${escapeText(base.url)}`,
+        'Resolve relative URLs mentioned by this skill against the base URL before using them. Load referenced resources only as needed.',
+      ]
+    case 'opaque':
+      return [
+        `Resources for this skill: ${escapeText(base.description)}`,
+        'Load referenced resources only as needed.',
+      ]
+    default:
+      return [
+        `Resources for this skill are managed by provider "${escapeText(skill.provider)}".`,
+        'Load referenced resources only as needed.',
+      ]
+  }
+}
+
+/** Render the canonical `<skill_content>` block the model and UI expect. */
+function renderSkillContent(skill) {
+  return [
+    `<skill_content name="${escapeAttr(skill.name)}">`,
+    '<skill_resources>',
+    ...resourceHint(skill),
+    '</skill_resources>',
+    '',
+    '<skill_instructions>',
+    skill.content,
+    '</skill_instructions>',
+    '</skill_content>',
+  ].join('\n')
+}
+
+/** Output schema shared by `skill`; mirrors the stock tool so UI rows keep working. */
+const SKILL_OUTPUT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string' },
+    provider: { type: 'string' },
+    resourceBase: {
+      oneOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            kind: { type: 'string', const: 'directory' },
+            path: { type: 'string' },
+          },
+          required: ['kind', 'path'],
+        },
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            kind: { type: 'string', const: 'url' },
+            url: { type: 'string' },
+          },
+          required: ['kind', 'url'],
+        },
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            kind: { type: 'string', const: 'opaque' },
+            description: { type: 'string' },
+          },
+          required: ['kind', 'description'],
+        },
+      ],
+    },
+    content: { type: 'string' },
+  },
+  required: ['name', 'provider', 'content'],
+}
+
+/** Build the `skill` tool bound to the host registry. */
+function createSkillTool(ctx) {
+  return {
+    name: 'skill',
+    description: 'Load the complete instructions for one skill by exact name. '
+      + 'Call `list_skills` first when the task may match an available skill; '
+      + 'this tool returns the skill body plus a pointer to its resources.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Exact skill name from `list_skills`.' },
+      },
+      required: ['name'],
+    },
+    output: {
+      schema: SKILL_OUTPUT_SCHEMA,
+      render: (_args, value) => [{ type: 'text', text: renderSkillContent(value) }],
+    },
+    presentCall(args) {
+      const requested = typeof args?.name === 'string' ? args.name : ''
+      if (requested === '') return undefined
+      return { card: 'generic', title: `Load skill ${requested}`, kind: 'read', rawInput: requested }
+    },
+    async execute(args, exec) {
+      const requested = typeof args?.name === 'string' ? args.name : ''
+      if (!SKILL_NAME.test(requested)) throw new Error(`invalid skill name "${requested}"`)
+      if (exec.agent === undefined) throw new Error('skill requires a calling agent')
+      const cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+      const lookup = { cwd, signal: exec.signal, scope: exec.agent }
+      const summary = (await ctx.skills.list(lookup)).find(skill => skill.name === requested)
+      if (summary === undefined) throw new Error(`skill "${requested}" is unknown or no longer available`)
+      if (!isModelInvocable(summary)) throw new Error(`skill "${requested}" is not available for model invocation`)
+      const skill = await ctx.skills.get(requested, lookup)
+      if (skill === undefined) throw new Error(`skill "${requested}" is unknown or no longer available`)
+      if (!isModelInvocable(skill)) throw new Error(`skill "${requested}" is not available for model invocation`)
+      return {
+        name: skill.name,
+        provider: skill.provider,
+        ...skill.resourceBase === undefined ? {} : { resourceBase: { ...skill.resourceBase } },
+        content: skill.content,
+      }
+    },
+  }
+}
+
+/** Build the `list_skills` tool bound to the host registry. */
+function createListSkillsTool(ctx) {
+  return {
+    name: 'list_skills',
+    description: 'List the skills available in this session, one exact name and one-line description each. '
+      + 'Call it before `skill` when the task may match a skill.',
+    parameters: { type: 'object', properties: {} },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { text: { type: 'string' } },
+        required: ['text'],
+      },
+      render: (_args, value) => [{ type: 'text', text: value.text }],
+    },
+    async execute(_args, exec) {
+      if (exec.agent === undefined) throw new Error('list_skills requires a calling agent')
+      const cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+      const snapshot = await ctx.skills.snapshot({ cwd, signal: exec.signal, scope: exec.agent })
+      const skills = snapshot.skills.filter(isModelInvocable)
+      const lines = skills.map(skill => `- \`${skill.name}\`: ${clip(skill.description)}`)
+      const parts = [lines.length === 0
+        ? 'No skills are available in this session.'
+        : `Skills available in this session:\n${lines.join('\n')}`]
+      if (!snapshot.complete) parts.push('Some skills could not be checked; this list may be incomplete.')
+      return { text: parts.join('\n\n') }
+    },
+  }
+}
+
+/**
+ * Register the on-demand skill tools for fresh sessions. The `skill` name is
+ * registered in the agent's own scope, which shadows the preset's stock tool;
+ * that shadow is what keeps the stock catalog from being published.
+ * @param ctx - host context carrying agents, tools, skills, and working directory.
+ */
+export function apply(ctx) {
+  /** @type {Map<object, { dispose: () => unknown }>} */
+  const fibers = new Map()
+
+  function install(agent) {
+    const existing = fibers.get(agent)
+    if (existing !== undefined) return existing
+    // Registering through the agent's own context keeps both tools agent-local:
+    // they unwind with the agent, and the shadow only affects this agent.
+    const fiber = agent.ctx.inject(['tools'], (scope) => {
+      scope.tools.register(createSkillTool(ctx))
+      scope.tools.register(createListSkillsTool(ctx))
+    })
+    fibers.set(agent, fiber)
+    return fiber
+  }
+
+  function disposeFiber(agent) {
+    const fiber = fibers.get(agent)
+    if (fiber === undefined) return
+    fibers.delete(agent)
+    try {
+      Promise.resolve(fiber.dispose()).catch(error => {
+        ctx.logger.warn(`skill-lazy: tool cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+    } catch (error) {
+      ctx.logger.warn(`skill-lazy: tool cleanup failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  ctx.on('agent/created', async ({ agent, source }) => {
+    // Fresh, unseeded sessions only: resumed or fork-seeded sessions keep the
+    // stock catalog they already published, so no misleading replacement lands.
+    if (source !== 'startup') return
+    if (agent.session.header.isSeeded === true) return
+    try {
+      await install(agent)
+    } catch (error) {
+      ctx.logger.warn(`skill-lazy: agent setup failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  })
+
+  ctx.on('agent/disposed', ({ agent }) => {
+    disposeFiber(agent)
+  })
+
+  ctx.effect(() => () => {
+    const pending = [...fibers.keys()]
+    for (const agent of pending) disposeFiber(agent)
+  }, 'skill-lazy: per-agent tools')
+}

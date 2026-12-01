@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "按需加载 skills",
+    "description": "会话启动时不再注入 skill 目录：用 list_skills 按需列出、用 skill 按名加载；skill 注册表与各提供方保持不变。"
+  }
+}

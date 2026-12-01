@@ -1,0 +1,85 @@
+# dsh-skill-lazy — 让 skill 按需加载，而不是在会话启动时注入目录
+
+当前版本：**0.1.0** · 已验证平台：**Linux · DSH 0.2.2-rc.5 · Node 24**
+
+## 简介与作用
+
+DSH 默认会在每个新会话的第一次请求前，向上下文注入一条 `<available_skills>` 目录消息（列出所有可被模型调用的 skill 名称与描述）。skill 越多，这条消息越长；哪怕本次任务和任何 skill 都无关，它也会占住会话前缀。
+
+本插件把这条目录改成**按需拉取**：不注入目录，改为提供两个工具——`list_skills` 列出可用 skill，`skill` 按名加载完整说明。skill 注册表、各提供方（用户目录、项目目录、Office 资源等）和 `/name` 手动调用都不变。
+
+前后对比（本机 6 个 skill 的实测数据）：
+
+| | 会话首请求 | 模型如何发现 skill |
+| --- | --- | --- |
+| 默认行为 | 注入 1847 字节的 `<available_skills>` 消息 | 直接读目录 |
+| 本插件 | 不注入；工具 schema 净增约 269 字节 | 需要时调用 `list_skills` |
+
+能力：
+
+- 新会话启动时**不再注入** skill 目录消息，也不产生空目录占位。
+- 保留全部 skill：`skill({ name })` 与默认实现返回完全相同的 `<skill_content>`。
+- 新增 `list_skills`：按名列出当前会话可见的 skill（只列模型可调用的）。
+- 不动注册表与提供方：office、dsh-doc、agently-mail 等照常可加载。
+- 不影响 `/name` 手势：在消息里输入 `/skill-name` 仍会直接注入该 skill 的说明。
+
+## 适用场景
+
+- 装了较多 skill，但大部分会话用不到，想省掉首请求的固定开销。
+- 希望模型先明确“这次要不要用 skill”，再按需查看清单。
+- 不想改 skill 注册表、也不想逐个给 `SKILL.md` 加 `disable-model-invocation`。
+- 需要保留用户手动 `/name` 调用能力的场景。
+
+## 如何安装和使用
+
+安装（插件面板）：**Plugins → Add plugin → 选择本目录**，或：
+
+```bash
+# 在 DSH 会话里让 agent 执行，或使用插件面板
+plugin_manager install_bundle /path/to/dsh-skill-lazy
+```
+
+安装后**新开会话**验证：
+
+1. 新会话里问“你有哪些 skill”，模型应调用 `list_skills`，而不是张口背出目录。
+2. 让它“加载 dsh-doc”，应调用 `skill({ name: "dsh-doc" })` 并返回说明。
+3. 会话不出现 `<available_skills>` 条件（可让 agent 说明它是否在首轮收到目录）。
+
+日常使用：无需额外操作。模型不确定时先 `list_skills`，命中后再 `skill`。
+
+卸载：**Plugins** 里禁用或移除 `dsh-skill-lazy`；下一个新会话恢复默认的目录注入。已经开始的会话不受影响。
+
+## 依赖和环境
+
+- DSH **0.2.2-rc.5**（`@deepseek-ai/dsh`），Node **24**。
+- 仅依赖宿主已有服务：`agents`、`skills`、`tools`、`workingDirectory`；不引入第三方 npm 依赖。
+- 已验证：Linux + Web profile（标准 preset）。其它平台/预设**尚未验证**。
+- 不读取任何凭据文件，不需要额外配置。
+
+## 边界和限制
+
+- 只对**安装后新建的会话**生效；已存在会话、resume 会话、fork 出来的子会话保持原有行为，避免在旧历史里追加误导性的“目录已清空”消息。
+- 它不删除、不隐藏任何 skill；只是把“目录”换成“工具”。
+- 前提是默认的 `tool-skill` 仍挂载：插件通过同名工具遮蔽来抑制目录。若未来 DSH 改变可见性判定，需要重新验证（见 `Instructions.md`）。
+- 如果本插件加载失败，默认行为自动回退：目录照常注入，功能不丢。
+- 完整边界表与验证方法见 [`Instructions.md`](Instructions.md)。
+
+## 性能与安全
+
+- 实测（本机 6 个 skill）：目录消息 1847 字节 → 0；新增两个工具 schema 共 601 字节，替换原 `skill` 工具（332 字节），净增约 269 字节。单次请求净省约 **1.5 KB**，skill 越多收益越大。
+- 目录消息原本是持久历史的一部分，会一直留在请求前缀里；本插件不产生这条历史。
+- 不写会话事件、不改日志、不接触凭据；失败只记一条 warn 并回退默认行为。
+
+## 注意事项
+
+- 升级 DSH 后建议回归一次：新会话首轮无 `<available_skills>`、`list_skills` 可用。
+- 与 `disable-model-invocation` 不冲突：仅用户可调用的 skill 不会出现在 `list_skills`，但仍可用 `/name` 调用。
+- 与其它 skill 类插件共存：只要它们不改 `skill` 工具名，本插件只替换默认 `tool-skill` 的目录职责。
+
+## 感谢
+
+感谢 DeepSeek Harness 项目与 `@deepseek-ai/dsh-tool-skill` 的实现，本插件的工具输出格式与错误语义与之一致。
+
+## 开源许可
+
+MIT，见 [`LICENSE`](LICENSE)。

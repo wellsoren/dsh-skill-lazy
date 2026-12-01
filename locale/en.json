@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "On-demand skills",
+    "description": "Skips the skill catalog injected at session start: list skills on demand with list_skills and load one by name with skill; the registry and every provider stay unchanged."
+  }
+}
