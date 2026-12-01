@@ -62,6 +62,7 @@ plugin_manager install_bundle /path/to/dsh-skill-lazy
 - 它不删除、不隐藏任何 skill；只是把“目录”换成“工具”。
 - 前提是默认的 `tool-skill` 仍挂载：插件通过同名工具遮蔽来抑制目录。若未来 DSH 改变可见性判定，需要重新验证（见 `Instructions.md`）。
 - 如果本插件加载失败，默认行为自动回退：目录照常注入，功能不丢。
+- 插件面板里的标题、描述与图标已按资源清单导出，但**实际渲染尚未在浏览器中核对**。
 - 完整边界表与验证方法见 [`Instructions.md`](Instructions.md)。
 
 ## 性能与安全

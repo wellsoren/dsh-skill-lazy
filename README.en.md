@@ -61,6 +61,7 @@ Uninstall from **Plugins** (disable or remove). New sessions return to the stock
 - It neither removes nor hides skills; it replaces the catalog with tools.
 - Requires the stock `tool-skill` to stay mounted: the plugin suppresses the catalog by shadowing the `skill` tool name. If DSH changes that visibility rule, re-verify (see `Instructions.md`).
 - If the plugin fails to activate, the stock behavior returns and nothing is lost.
+- The plugin panel's title, description, and icon are exported per the resource checklist, but their **rendering has not been checked in a browser**.
 - Full boundary table and verification methods: [`Instructions.md`](Instructions.md).
 
 ## Performance and security

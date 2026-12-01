@@ -53,6 +53,7 @@ Version 0.1.0 has no options. The plugin reads and writes no profile configurati
 | Hiding or deleting skills | ❌ not attempted | Discovery only; the registry is untouched |
 | Other plugins that register `skill` | ⚠️ unverified | Shadowing order may change if they also register that name |
 | Future DSH versions | ⚠️ re-verify | Depends on exact-tool visibility; rerun verification after upgrades |
+| Plugin page and icon rendering | ⚠️ not checked | Resources are exported and checklist-checked; actual rendering was not inspected in a browser |
 
 Failure policy: a failed `agent/created` setup logs one `warn`, registers nothing, and the stock catalog behavior returns.
 
