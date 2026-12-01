@@ -257,12 +257,28 @@ export function apply(ctx) {
     }
   }
 
-  ctx.on('agent/created', async ({ agent, source }) => {
-    // Fresh, unseeded sessions only: resumed or fork-seeded sessions keep the
-    // stock catalog they already published, so no misleading replacement lands.
-    if (source !== 'startup') return
-    if (agent.session.header.isSeeded === true) return
+  /** Whether this session ever published a stock skill catalog. */
+  function hasPublishedCatalog(session) {
+    // Unreadable history keeps the stock behavior: skipping the install cannot
+    // replace a catalog, while a wrong "not published" would.
+    if (typeof session?.snapshotEvents !== 'function') return true
+    for (const event of session.snapshotEvents()) {
+      if (event.type === 'user/message' && event.data?.source?.kind === 'skill-catalog') return true
+    }
+    return false
+  }
+
+  ctx.on('agent/created', async ({ agent }) => {
     try {
+      // A session that already published a catalog keeps the stock behavior: a
+      // shadow would make the stock listener replace that catalog with an empty
+      // one. Everything else — fresh sessions, resumes of sessions created under
+      // this plugin, and forks of such sessions — gets the on-demand tools.
+      if (hasPublishedCatalog(agent.session)) return
+      // No stock `skill` tool is visible for this agent (a preset that omits
+      // tool-skill, or one that restricts it): there is no catalog to replace,
+      // so installing would only widen the tool surface this agent was given.
+      if (ctx.tools.get('skill', agent) === undefined) return
       await install(agent)
     } catch (error) {
       ctx.logger.warn(`skill-lazy: agent setup failed: ${error instanceof Error ? error.message : String(error)}`)

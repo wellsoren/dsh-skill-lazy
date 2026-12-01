@@ -46,7 +46,7 @@ Verify in a **new session**:
 
 Daily use needs nothing extra; the model lists on demand and loads by exact name.
 
-Uninstall from **Plugins** (disable or remove). New sessions return to the stock catalog injection; running sessions keep the behavior they started with.
+Uninstall from **Plugins** (disable or remove). New sessions return to the stock catalog injection. Disabling immediately releases the per-agent tools: a session that never received a catalog gets the stock catalog again on its next turn, while a session that already received one is not cleared or replaced with an empty catalog (a real skill change still follows the stock update rule).
 
 ## Requirements
 
@@ -57,16 +57,17 @@ Uninstall from **Plugins** (disable or remove). New sessions return to the stock
 
 ## Boundaries and limits
 
-- Applies to sessions **created after installation**; existing, resumed, and fork-seeded sessions keep the stock behavior so no misleading "catalog cleared" message is appended to old history.
+- Applies by **session history**: a session that has never published an `<available_skills>` catalog gets the tools (new sessions, resumed sessions that were created but never received a catalog, and fork children whose seed has no catalog). A session that already published a catalog keeps the stock behavior, so no misleading replacement catalog is appended to old history.
+- Installation also requires the stock `skill` tool to be visible for that agent; when a preset does not mount `tool-skill` or `tools.restrict` hides `skill`, the plugin registers nothing and does not widen that preset's tool surface.
 - It neither removes nor hides skills; it replaces the catalog with tools.
-- Requires the stock `tool-skill` to stay mounted: the plugin suppresses the catalog by shadowing the `skill` tool name. If DSH changes that visibility rule, re-verify (see `Instructions.md`).
+- The mechanism requires the stock `tool-skill` to stay mounted: the plugin suppresses the catalog by shadowing the `skill` tool name. If DSH changes that visibility rule, re-verify (see `Instructions.md`).
 - If the plugin fails to activate, the stock behavior returns and nothing is lost.
 - The plugin panel's title, description, and icon are exported per the resource checklist, but their **rendering has not been checked in a browser**.
 - Full boundary table and verification methods: [`Instructions.md`](Instructions.md).
 
 ## Performance and security
 
-- Measured with 6 skills: catalog message 1847 bytes → 0; two new tool schemas total 601 bytes, replacing the stock `skill` schema (332 bytes) — about 269 bytes net. Saves roughly **1.5 KB per request**, growing with skill count.
+- Measured with 6 skills: catalog message 1847 bytes → 0; two new tool schemas total 601 bytes, replacing the stock `skill` schema (332 bytes) — about 269 bytes net. Saves roughly **1.5 KB per request**, growing with skill count; below roughly 269 bytes of catalog (very few, very short skills) the net effect is negative.
 - The catalog message used to stay in the request prefix for the whole session; this plugin never writes it.
 - Writes no session events, changes no logs, touches no credentials; failures log one warning and fall back.
 

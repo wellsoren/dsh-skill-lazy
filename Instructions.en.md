@@ -17,10 +17,12 @@ The important property: the catalog is published only while **that exact `skill`
 ### This plugin
 
 - One host row (`dsh-skill-lazy`), no configuration.
-- It listens to `agent/created` and acts only when `source === 'startup'` and `session.header.isSeeded !== true`.
+- It listens to `agent/created` and installs the two tools when the session history contains no `user/message` with `source.kind === 'skill-catalog'` **and** the stock `skill` tool resolves for that agent.
 - It registers two tools in the **agent scope** through `agent.ctx.inject(['tools'], …)`:
   - `skill`: same name as the stock tool, so it shadows the preset's `tool-skill` definition and the catalog stops publishing. Loading mirrors the stock implementation (name validation, model-invocable checks, `ctx.skills.get`, `<skill_content>` output).
   - `list_skills`: lists model-invocable skills with clipped descriptions on demand.
+- History rule: if a session already published a catalog, shadowing it would make the stock listener replace that catalog with a "no skills" update; such sessions are left alone. Sessions that never published one (new, resumed after a restart, or a fork seed without a catalog) get the tools.
+- Visibility gate: when a preset does not mount `tool-skill` (for example `minimal`) or `tools.restrict` hides `skill`, nothing is registered, so that agent's tool surface is not widened.
 - Agent-scope registrations unwind with the agent; the plugin's `ctx.effect` disposes them on unload.
 
 ### Why not edit the preset
@@ -31,11 +33,14 @@ Patch config is replaced wholesale, never deep-merged. Removing the `tool-skill`
 
 | Session source | Behavior |
 | --- | --- |
-| New session after install (`startup`, not seeded) | Active: no catalog, `list_skills` + `skill` |
+| New session (`startup`, not seeded) | Active: no catalog, `list_skills` + `skill` |
 | Spawned subagent (new session) | Active, same as above |
-| `resume` session | Inactive: keeps the stock catalog and tool, so no misleading replacement lands in old history |
-| Fork / seeded session | Inactive, same reason |
-| Sessions that existed at install time | Inactive (agents are not recreated) |
+| `resume` whose history has no catalog (including sessions created under this plugin and reopened after a restart) | Active: no catalog |
+| `resume` whose history already published a catalog (including pre-install sessions) | Inactive: keeps stock, so no replacement catalog is appended |
+| Fork / seeded with no catalog in the seed | Active: no catalog |
+| Fork / seeded whose seed already contains a catalog | Inactive: keeps stock |
+| Agent that existed before install and was never recreated | Inactive; becomes active if later resumed with no catalog |
+| Preset without `tool-skill`, or `tools.restrict` hides `skill` | Inactive: nothing is registered, no widened tool surface |
 
 ## 3. Configuration
 
@@ -46,16 +51,20 @@ Version 0.1.0 has no options. The plugin reads and writes no profile configurati
 | Item | Covered | Notes |
 | --- | --- | --- |
 | No catalog on a new session's first turn | ✅ verified | A subagent session log counted 0 `skill-catalog` messages |
+| Resumed session with no catalog | ✅ verified | Reopening after a restart kept 0 catalog messages and `list_skills` |
+| Resumed/forked session that already has a catalog | ❌ not migrated | Keeps stock behavior to avoid a replacement catalog |
 | Listing skills | ✅ verified | `list_skills` returned all 6 skills on this machine |
-| Loading by name | ✅ unit-tested | Same checks and output shape as the stock tool |
+| Loading by name | ✅ verified + unit-tested | Same checks and output shape as the stock tool |
 | User `/name` invocation | ✅ preserved | Provided by the stock gesture listener |
-| Existing / resumed sessions | ❌ not migrated | Keeps stock behavior to avoid misleading replacements |
+| Preset without stock `tool-skill` | ✅ scope test | Nothing registered; the preset's tool surface is unchanged |
+| Plugin disable/uninstall | ⚠️ immediate release | Installed agents lose the two tools; sessions that never had a catalog get the stock one on the next turn |
+| Agents that existed before install | ❌ not recreated | Tools are installed only on agent creation/resume |
 | Hiding or deleting skills | ❌ not attempted | Discovery only; the registry is untouched |
 | Other plugins that register `skill` | ⚠️ unverified | Shadowing order may change if they also register that name |
 | Future DSH versions | ⚠️ re-verify | Depends on exact-tool visibility; rerun verification after upgrades |
 | Plugin page and icon rendering | ⚠️ not checked | Resources are exported and checklist-checked; actual rendering was not inspected in a browser |
 
-Failure policy: a failed `agent/created` setup logs one `warn`, registers nothing, and the stock catalog behavior returns.
+Failure policy: the whole `agent/created` handler (history check, visibility check, install) logs one `warn` on failure and registers nothing, so the stock behavior returns. Unreadable history is treated as "already published" and also keeps stock.
 
 ## 5. Verification
 
@@ -66,6 +75,9 @@ After installation (copyable):
 dsh --profile web --dump-config | grep -A2 dsh-skill-lazy
 
 # Open a new session and ask the model to call list_skills
+
+# Restart DSH, then open an old session that never had a catalog (do not create
+# a new one). Its first turn should still have no catalog and keep list_skills.
 ```
 
 Check that a new session really has no catalog message (counts event types only):
@@ -96,6 +108,7 @@ Single zero-dependency `index.js`:
 
 - constants: `DESCRIPTION_MAX`, `SKILL_NAME`;
 - `renderSkillContent` / `resourceHint` / escaping helpers, byte-identical to `@deepseek-ai/dsh-skill`;
+- `hasPublishedCatalog`: reads `snapshotEvents()` to decide whether a catalog was ever published; unreadable history is treated as published (stock behavior);
 - `createSkillTool`, `createListSkillsTool`: hand-written JSON Schema, `render`, and `presentCall`, registered through `ctx.tools.register`;
 - `apply`: install on `agent/created`, clean up on `agent/disposed`, dispose everything on plugin unload.
 
@@ -105,9 +118,10 @@ Tool definitions are written by hand instead of importing `@deepseek-ai/dsh-tool
 
 - The model spends one extra `list_skills` call to see the list.
 - Two tool schemas stay resident, +269 bytes net.
-- Old sessions are not migrated; behavior forks by session creation time.
+- Behavior forks by whether the session already published a catalog: resumes/forks without one are covered, old sessions that already have one are not migrated.
+- Each resume scans the session history once (O(n)); `snapshotEvents()` is marked deprecated in 0.2.2-rc.5, so long sessions may prefer a reverse `eventAt` scan or an upstream projection.
 
 ## 8. Upgrade and maintenance
 
-- After a DSH upgrade, verify: no `<available_skills>` on a new session, `list_skills` works, `/name` works.
+- After a DSH upgrade, verify: no `<available_skills>` on a new session, `list_skills` works, `/name` works, a resumed session with no catalog stays catalog-free, and `preset-minimal` is not widened.
 - If upstream changes the catalog's publishing condition away from exact tool identity, the shadow stops working. The fallback is to remove `tool-skill` from a preset and mount this plugin there (restating the preset list at that point).
