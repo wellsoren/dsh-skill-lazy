@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-lazy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Load DSH skills on demand instead of injecting a skill catalog at session start",
   "type": "module",
   "main": "./index.js",
@@ -11,6 +11,12 @@
     "./icon": "./icon.svg"
   },
   "icon": "icon.svg",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "files": [
     "index.js",
     "cordis.patch.yml",

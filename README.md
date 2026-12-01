@@ -1,6 +1,6 @@
 # dsh-skill-lazy — 让 skill 按需加载，而不是在会话启动时注入目录
 
-当前版本：**0.1.0** · 已验证平台：**Linux · DSH 0.2.2-rc.5 · Node 24**
+当前版本：**0.1.1** · 已验证平台：**Linux · DSH 0.2.2-rc.5 · Node 24**
 
 ## 简介与作用
 
@@ -32,12 +32,7 @@ DSH 默认会在每个新会话的第一次请求前，向上下文注入一条 
 
 ## 如何安装和使用
 
-安装（插件面板）：**Plugins → Add plugin → 选择本目录**，或：
-
-```bash
-# 在 DSH 会话里让 agent 执行，或使用插件面板
-plugin_manager install_bundle /path/to/dsh-skill-lazy
-```
+安装（插件面板）：**Plugins → Add plugin → 选择本目录**。也可以在 DSH 会话里让 agent 调用 `plugin_manager` 工具的 `install_bundle` action，传入本目录。
 
 安装后**新开会话**验证：
 
@@ -51,14 +46,14 @@ plugin_manager install_bundle /path/to/dsh-skill-lazy
 
 ## 依赖和环境
 
-- DSH **0.2.2-rc.5**（`@deepseek-ai/dsh`），Node **24**。
-- 仅依赖宿主已有服务：`agents`、`skills`、`tools`、`workingDirectory`；不引入第三方 npm 依赖。
+- DSH **0.2.2-rc.5**（`@deepseek-ai/dsh`），Node **24**；`engines.dsh` 要求 `>=0.2.2-rc.5 <0.3.0-0`。
+- 仅依赖宿主已有服务：`skills`、`tools`、`workingDirectory`；不引入第三方 npm 依赖。
 - 已验证：Linux + Web profile（标准 preset）。其它平台/预设**尚未验证**。
 - 不读取任何凭据文件，不需要额外配置。
 
 ## 边界和限制
 
-- 按**会话历史**判定：该会话从未发布过 `<available_skills>` 目录时生效——包括新会话、安装前创建但还没产生目录的 resume 会话、以及 seed 中没有目录的 fork 子会话；已经发布过目录的会话保持 stock 行为，避免在旧历史里追加误导性的替换目录。
+- 按**会话历史**判定：该会话从未发布过**可读的** `<available_skills>` 目录时生效——包括新会话、安装前创建但还没产生目录的 resume 会话、以及 seed 中没有目录的 fork 子会话；已经发布过目录的会话保持 stock 行为，避免在旧历史里追加误导性的替换目录。
 - 生效还要求 stock `skill` 工具在该 agent 的 preset 中可见；preset 未挂载 `tool-skill` 或被 `tools.restrict` 隐藏时，插件不注册工具，避免扩大该 preset 的工具面。
 - 它不删除、不隐藏任何 skill；只是把“目录”换成“工具”。
 - 机制前提是默认的 `tool-skill` 仍挂载：插件通过同名工具遮蔽来抑制目录。若未来 DSH 改变可见性判定，需要重新验证（见 `Instructions.md`）。
@@ -74,9 +69,17 @@ plugin_manager install_bundle /path/to/dsh-skill-lazy
 
 ## 注意事项
 
-- 升级 DSH 后建议回归一次：新会话首轮无 `<available_skills>`、`list_skills` 可用。
+- 升级 DSH 后必须回归一次：新会话首轮无 `<available_skills>`、`list_skills` 可用；若上游改变工具可见性判定，插件会静默回退为 stock。
 - 与 `disable-model-invocation` 不冲突：仅用户可调用的 skill 不会出现在 `list_skills`，但仍可用 `/name` 调用。
 - 与其它 skill 类插件共存：只要它们不改 `skill` 工具名，本插件只替换默认 `tool-skill` 的目录职责。
+
+## 开发与测试
+
+仓库自带测试（需要本机安装 DSH；内部包路径可用 `DSH_INTERNAL_MODULES` 覆盖）：
+
+```bash
+npm test
+```
 
 ## 感谢
 

@@ -11,11 +11,12 @@
  * skill registry and every provider (filesystem roots, Office assets, user
  * directories) stay untouched, so `skill({ name })` still loads any skill.
  *
- * Compatibility: only fresh sessions (`agent/created` with source `startup`)
- * and unseeded sessions are touched. Resumed or fork-seeded agents keep the
- * stock behavior, so a session that already published a catalog never receives
- * a misleading replacement catalog. The `/name` gesture from the stock plugin
- * keeps working because it does not depend on tool visibility.
+ * Compatibility: the tools are installed only when the session history has no
+ * readable skill catalog and the agent can see the stock `skill` tool. Sessions
+ * that already published a catalog keep the stock behavior, so a replacement
+ * catalog is never appended to old history; presets without `tool-skill` are
+ * not widened. The `/name` gesture from the stock plugin keeps working because
+ * it does not depend on tool visibility.
  *
  * @module dsh-skill-lazy
  */
@@ -24,7 +25,7 @@
 export const name = 'skill-lazy'
 
 /** Host services this plugin needs; every one must exist for it to activate. */
-export const inject = ['agents', 'skills', 'tools', 'workingDirectory']
+export const inject = ['skills', 'tools', 'workingDirectory']
 
 /** Same bound the stock catalog uses for one rendered description. */
 const DESCRIPTION_MAX = 500
@@ -35,6 +36,22 @@ const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 /** Whether a resolved skill may be loaded by the model. */
 function isModelInvocable(skill) {
   return skill?.invocation?.modelInvocable === true
+}
+
+/** Whether an event is a stock skill catalog message. */
+function isCatalogEvent(event) {
+  return event?.type === 'user/message' && event.data?.source?.kind === 'skill-catalog'
+}
+
+/** Whether a catalog record is readable, matching the stock reader. */
+function isReadableCatalog(event) {
+  const entries = event.data?.source?.entries
+  if (!Array.isArray(entries)) return false
+  return entries.every(entry => typeof entry === 'object'
+    && entry !== null
+    && typeof entry.name === 'string'
+    && entry.name !== ''
+    && typeof entry.description === 'string')
 }
 
 /** Clip one description the way the stock catalog does. */
@@ -52,6 +69,12 @@ function escapeAttr(value) {
 /** Escape prose embedded inside skill markup. */
 function escapeText(value) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/** Normalize, clip, and escape one catalog-style description. */
+function describe(skill) {
+  const text = typeof skill.description === 'string' ? skill.description : ''
+  return escapeText(clip(text.replaceAll(/\s+/g, ' ').trim()))
 }
 
 /** Resource pointer lines for one loaded skill. */
@@ -171,8 +194,10 @@ function createSkillTool(ctx) {
     async execute(args, exec) {
       const requested = typeof args?.name === 'string' ? args.name : ''
       if (!SKILL_NAME.test(requested)) throw new Error(`invalid skill name "${requested}"`)
-      if (exec.agent === undefined) throw new Error('skill requires a calling agent')
-      const cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal)
+      // The stock tool also works without an agent (global registry lookup).
+      const cwd = exec.agent === undefined
+        ? undefined
+        : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
       const lookup = { cwd, signal: exec.signal, scope: exec.agent }
       const summary = (await ctx.skills.list(lookup)).find(skill => skill.name === requested)
       if (summary === undefined) throw new Error(`skill "${requested}" is unknown or no longer available`)
@@ -211,9 +236,13 @@ function createListSkillsTool(ctx) {
       const cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal)
       const snapshot = await ctx.skills.snapshot({ cwd, signal: exec.signal, scope: exec.agent })
       const skills = snapshot.skills.filter(isModelInvocable)
-      const lines = skills.map(skill => `- \`${skill.name}\`: ${clip(skill.description)}`)
+      const lines = skills.map(skill => `- \`${skill.name}\`: ${describe(skill)}`)
+      const userOnly = snapshot.skills.some(skill =>
+        !isModelInvocable(skill) && skill?.invocation?.userInvocable === true)
       const parts = [lines.length === 0
-        ? 'No skills are available in this session.'
+        ? userOnly
+          ? 'No model-invocable skills are available in this session. User-only skills can still be invoked with `/name`.'
+          : 'No skills are available in this session.'
         : `Skills available in this session:\n${lines.join('\n')}`]
       if (!snapshot.complete) parts.push('Some skills could not be checked; this list may be incomplete.')
       return { text: parts.join('\n\n') }
@@ -222,10 +251,11 @@ function createListSkillsTool(ctx) {
 }
 
 /**
- * Register the on-demand skill tools for fresh sessions. The `skill` name is
- * registered in the agent's own scope, which shadows the preset's stock tool;
- * that shadow is what keeps the stock catalog from being published.
- * @param ctx - host context carrying agents, tools, skills, and working directory.
+ * Register the on-demand skill tools for agents whose session has no catalog
+ * yet. The `skill` name is registered in the agent's own scope, which shadows
+ * the preset's stock tool; that shadow is what keeps the stock catalog from
+ * being published.
+ * @param ctx - host context carrying tools, skills, and working directory.
  */
 export function apply(ctx) {
   /** @type {Map<object, { dispose: () => unknown }>} */
@@ -257,13 +287,25 @@ export function apply(ctx) {
     }
   }
 
-  /** Whether this session ever published a stock skill catalog. */
+  /** Whether this session ever published a readable stock skill catalog. */
   function hasPublishedCatalog(session) {
     // Unreadable history keeps the stock behavior: skipping the install cannot
     // replace a catalog, while a wrong "not published" would.
-    if (typeof session?.snapshotEvents !== 'function') return true
+    if (session === undefined || session === null) return true
+    // Prefer the reverse scan the stock implementation uses: it stops at the
+    // newest catalog and does not materialize the whole event log.
+    if (typeof session.eventAt === 'function' && Number.isInteger(session.seq)) {
+      for (let seq = session.seq - 1; seq >= 0; seq -= 1) {
+        const event = session.eventAt(seq)
+        // A missing event means the log cannot be read consistently; keep stock.
+        if (event === undefined) return true
+        if (isCatalogEvent(event) && isReadableCatalog(event)) return true
+      }
+      return false
+    }
+    if (typeof session.snapshotEvents !== 'function') return true
     for (const event of session.snapshotEvents()) {
-      if (event.type === 'user/message' && event.data?.source?.kind === 'skill-catalog') return true
+      if (isCatalogEvent(event) && isReadableCatalog(event)) return true
     }
     return false
   }
@@ -272,8 +314,8 @@ export function apply(ctx) {
     try {
       // A session that already published a catalog keeps the stock behavior: a
       // shadow would make the stock listener replace that catalog with an empty
-      // one. Everything else — fresh sessions, resumes of sessions created under
-      // this plugin, and forks of such sessions — gets the on-demand tools.
+      // one. Everything else — new sessions, resumes whose history has no
+      // catalog, and forks of such sessions — gets the on-demand tools.
       if (hasPublishedCatalog(agent.session)) return
       // No stock `skill` tool is visible for this agent (a preset that omits
       // tool-skill, or one that restricts it): there is no catalog to replace,

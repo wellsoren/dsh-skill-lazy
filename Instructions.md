@@ -17,10 +17,10 @@
 ### 本插件
 
 - 一个 host 行（`dsh-skill-lazy`），无配置。
-- 监听 `agent/created`：当该会话历史中从未出现 `source.kind === 'skill-catalog'` 的 `user/message`，且该 agent 视角下能解析到 stock `skill` 工具时，安装两个工具。
+- 监听 `agent/created`：当该会话历史中从未出现**可读**的 `source.kind === 'skill-catalog'` `user/message`，且该 agent 视角下能解析到 stock `skill` 工具时，安装两个工具。
 - 通过 `agent.ctx.inject(['tools'], …)` 在 **agent 作用域**注册两个工具：
   - `skill`：与默认值同名，因此遮蔽 preset 里的 `tool-skill` 工具，使目录不再发布；加载逻辑与默认实现一致（校验名称、检查模型可调用、`ctx.skills.get`、返回 `<skill_content>`）。
-  - `list_skills`：按需列出模型可调用的 skill 与截断描述。
+  - `list_skills`：按需列出模型可调用的 skill；描述先做空白归一化、截断与 XML 转义，保持单行。
 - 历史判定：已发布过目录的会话若再被遮蔽，stock 监听器会把原目录替换成“当前无 skill”的更新，因此这类会话一律不接管；从未发布目录的会话（新会话、重启后继续的会话、无目录的 fork）则接管。
 - 可见性门控：preset 未挂载 `tool-skill`（例如 `minimal`）或 `tools.restrict` 隐藏了 `skill` 时，不注册任何工具，避免扩大该 agent 的工具面。
 - 注册在 agent 作用域，随 agent 销毁；插件卸载时由 `ctx.effect` 统一释放。
@@ -44,7 +44,7 @@ patch 方言对 `config` 是**整体替换、不深合并**。要在 preset 内�
 
 ## 3. 配置
 
-0.1.0 没有配置项。插件不读写 profile 配置，也不依赖 `catalogDescriptionMaxLength`（目录已不存在）。
+0.1.1 没有配置项。插件不读写 profile 配置，也不依赖 `catalogDescriptionMaxLength`（目录已不存在）。
 
 ## 4. 边界表
 
@@ -56,7 +56,7 @@ patch 方言对 `config` 是**整体替换、不深合并**。要在 preset 内�
 | 列出 skill | ✅ 已实测 | `list_skills` 返回 6 个（本机） |
 | 按名加载 | ✅ 已实测 + 单测 | 与默认工具相同的校验与输出格式 |
 | 用户 `/name` 调用 | ✅ 保留 | 由默认 `tool-skill` 的手势监听器提供 |
-| 无 stock `tool-skill` 的 preset | ✅ 作用域测试 | 不注册工具，保持 preset 原工具面 |
+| 无 stock `tool-skill` 的 preset | ✅ 隔离实测 | 不注册工具，保持 preset 原工具面 |
 | 插件禁用/卸载 | ⚠️ 立即释放 | 已安装 agent 失去两个工具；从未有目录的会话下一轮会收到 stock 目录 |
 | 安装后已存在的 agent | ❌ 不改造 | 只在 agent 创建/恢复时安装 |
 | 隐藏/删除 skill | ❌ 不做 | 只改变发现方式，不改注册表 |
@@ -87,11 +87,13 @@ zstdcat ~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd \
   | grep -o '"kind":"skill-catalog"' | wc -l   # 期望 0
 ```
 
-单元检查（开发期，使用假 skill 数据，不启动 DSH、不碰真实会话）：
+测试（假 skill 数据 + 真实 Cordis 作用域；不启动 DSH、不碰真实会话）：
 
 ```bash
-node temp/skill-lazy-check/check.mjs
+npm test
 ```
+
+需要本机安装 DSH；内部包路径可用 `DSH_INTERNAL_MODULES` 覆盖。
 
 实测数据（本机 6 个 skill，DSH 0.2.2-rc.5）：
 
@@ -108,7 +110,7 @@ node temp/skill-lazy-check/check.mjs
 
 - 常量：`DESCRIPTION_MAX`、`SKILL_NAME`；
 - `renderSkillContent` / `resourceHint` / 转义函数：与 `@deepseek-ai/dsh-skill` 的输出逐字一致；
-- `hasPublishedCatalog`：按 `snapshotEvents()` 判断会话是否发布过目录；读不到历史时保守视为已发布（保持 stock）；
+- `hasPublishedCatalog`：优先用 `eventAt` 从最新事件逆序扫描（找到目录即停），不可用时回退 `snapshotEvents()`；只认 entries 可读的目录，读不到历史时保守视为已发布（保持 stock）；
 - `createSkillTool`、`createListSkillsTool`：手写 JSON Schema、`render`、`presentCall`，直接交给 `ctx.tools.register`；
 - `apply`：`agent/created` 安装、`agent/disposed` 清理、`ctx.effect` 兜底释放。
 
@@ -119,9 +121,9 @@ node temp/skill-lazy-check/check.mjs
 - 模型多一次 `list_skills` 工具调用才能看到清单；对“一眼就知道该用哪个 skill”的场景略慢。
 - 两个工具 schema 常驻工具表，净增约 269 字节。
 - 行为按“会话是否已发布目录”分叉：无目录的 resume/fork 会接管，已发布目录的旧会话不迁移。
-- 每次 resume 会扫描一次会话历史（O(n)）；`snapshotEvents()` 在 0.2.2-rc.5 已标记 deprecated，长会话可考虑改为 `eventAt` 逆序扫描或等上游 projection。
+- 每次 agent 创建/resume 会扫描一次会话历史（O(n)）；`eventAt` 与 `snapshotEvents()` 在 0.2.2-rc.5 均已标记 deprecated，长会话可考虑等上游 projection。
 
 ## 8. 升级与维护
 
-- DSH 升级后回归：新会话无 `<available_skills>`、`list_skills` 正常、`/name` 正常、无目录的 resume 无目录、`preset-minimal` 不被扩权。
+- DSH 升级后回归：新会话无 `<available_skills>`、`list_skills` 正常、`/name` 正常、无目录的 resume 无目录、`preset-minimal` 不被扩权。`package.json` 的 `engines.dsh` 是 `>=0.2.2-rc.5 <0.3.0-0`；超出范围时插件管理器应阻止安装/升级。
 - 若上游把“目录发布条件”从精确工具身份改成别的判定，遮蔽手法会失效；此时改为在 preset 中移除 `tool-skill` 并挂本插件（届时需重述 preset 列表）。
