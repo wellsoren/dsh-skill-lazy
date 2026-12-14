@@ -6,8 +6,10 @@
  * `<available_skills>` user message before the first model request of every
  * session. This plugin replaces that delivery model for sessions created from
  * now on: it registers an agent-scope `skill` tool that shadows the stock
- * `skill` tool (the stock catalog is only emitted while its own tool definition
- * stays visible), and adds a `list_skills` tool for explicit discovery. The
+ * `skill` tool, adds a `list_skills` tool for explicit discovery, and — for
+ * DSH releases whose stock catalog listener no longer checks tool visibility
+ * (0.3.0+) — filters the stock catalog message out of the pre-step decision
+ * before it reaches the agent loop, so no catalog is persisted or sent. The
  * skill registry and every provider (filesystem roots, Office assets, user
  * directories) stay untouched, so `skill({ name })` still loads any skill.
  *
@@ -36,6 +38,50 @@ const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 /** Whether a resolved skill may be loaded by the model. */
 function isModelInvocable(skill) {
   return skill?.invocation?.modelInvocable === true
+}
+
+/** The execution-host registry, when the host exposes it (DSH 0.3+). */
+function execHosts(ctx) {
+  return typeof ctx.get === 'function' ? ctx.get('toolExecHosts') : undefined
+}
+
+/**
+ * Skill view options for one agent, matching the stock `tool-skill` lookup:
+ * a known execution host names its cwd and host handle; otherwise the agent's
+ * working directory is ensured on the local host.
+ * @param ctx - host context carrying workingDirectory.
+ * @param agent - calling agent, or undefined for the agent-less global lookup.
+ * @param signal - abort signal.
+ */
+async function lookupFor(ctx, agent, signal) {
+  if (agent === undefined) return { signal }
+  const workingDirectory = ctx.workingDirectory
+  const host = typeof workingDirectory.host === 'function'
+    ? workingDirectory.host(agent.session)
+    : undefined
+  if (host !== undefined) return { cwd: host.cwd, host: host.id, signal, scope: agent }
+  const cwd = await workingDirectory.ensure(agent, signal)
+  return { cwd, signal, scope: agent }
+}
+
+/** Whether a skill can be used from the agent's current execution host. */
+function usable(ctx, lookup, skill) {
+  if (lookup.host === undefined || execHosts(ctx)?.allowHostSwitch !== false) return true
+  const base = skill.resourceBase
+  return base === undefined
+    || base.kind === 'url'
+    || (base.kind === 'directory' && base.host === lookup.host)
+}
+
+/** The output resourceBase for a loaded skill, naming a host only when switchable. */
+function located(ctx, base) {
+  if (base === undefined) return {}
+  if (base.kind !== 'directory') return { resourceBase: { ...base } }
+  const hosts = execHosts(ctx)
+  if (hosts?.allowHostSwitch !== true) {
+    return { resourceBase: { kind: 'directory', path: base.path } }
+  }
+  return { resourceBase: { kind: 'directory', path: base.path, host: base.host ?? hosts.localAlias } }
 }
 
 /** Whether an event is a stock skill catalog message. */
@@ -77,6 +123,12 @@ function describe(skill) {
   return escapeText(clip(text.replaceAll(/\s+/g, ' ').trim()))
 }
 
+/** The text that names the host of a base directory after its path. */
+function hostSuffix(host) {
+  if (host === undefined) return ''
+  return ` on host ${escapeText(JSON.stringify(host))}`
+}
+
 /** Resource pointer lines for one loaded skill. */
 function resourceHint(skill) {
   const base = skill.resourceBase
@@ -89,7 +141,7 @@ function resourceHint(skill) {
   switch (base.kind) {
     case 'directory':
       return [
-        `Base directory for this skill: ${escapeText(base.path)}`,
+        `Base directory for this skill: ${escapeText(base.path)}${hostSuffix(base.host)}`,
         'Resolve relative paths mentioned by this skill against the base directory before using them. Load referenced resources only as needed.',
       ]
     case 'url':
@@ -140,6 +192,7 @@ const SKILL_OUTPUT_SCHEMA = {
           properties: {
             kind: { type: 'string', const: 'directory' },
             path: { type: 'string' },
+            host: { type: 'string' },
           },
           required: ['kind', 'path'],
         },
@@ -172,6 +225,7 @@ const SKILL_OUTPUT_SCHEMA = {
 function createSkillTool(ctx) {
   return {
     name: 'skill',
+    host: 'independent',
     description: 'Load the complete instructions for one skill by exact name. '
       + 'Call `list_skills` first when the task may match an available skill; '
       + 'this tool returns the skill body plus a pointer to its resources.',
@@ -194,21 +248,20 @@ function createSkillTool(ctx) {
     async execute(args, exec) {
       const requested = typeof args?.name === 'string' ? args.name : ''
       if (!SKILL_NAME.test(requested)) throw new Error(`invalid skill name "${requested}"`)
-      // The stock tool also works without an agent (global registry lookup).
-      const cwd = exec.agent === undefined
-        ? undefined
-        : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-      const lookup = { cwd, signal: exec.signal, scope: exec.agent }
-      const summary = (await ctx.skills.list(lookup)).find(skill => skill.name === requested)
+      const lookup = await lookupFor(ctx, exec.agent, exec.signal)
+      const summary = (await ctx.skills.list(lookup))
+        .find(skill => skill.name === requested && usable(ctx, lookup, skill))
       if (summary === undefined) throw new Error(`skill "${requested}" is unknown or no longer available`)
       if (!isModelInvocable(summary)) throw new Error(`skill "${requested}" is not available for model invocation`)
       const skill = await ctx.skills.get(requested, lookup)
-      if (skill === undefined) throw new Error(`skill "${requested}" is unknown or no longer available`)
+      if (skill === undefined || !usable(ctx, lookup, skill)) {
+        throw new Error(`skill "${requested}" is unknown or no longer available`)
+      }
       if (!isModelInvocable(skill)) throw new Error(`skill "${requested}" is not available for model invocation`)
       return {
         name: skill.name,
         provider: skill.provider,
-        ...skill.resourceBase === undefined ? {} : { resourceBase: { ...skill.resourceBase } },
+        ...located(ctx, skill.resourceBase),
         content: skill.content,
       }
     },
@@ -219,6 +272,7 @@ function createSkillTool(ctx) {
 function createListSkillsTool(ctx) {
   return {
     name: 'list_skills',
+    host: 'independent',
     description: 'List the skills available in this session, one exact name and one-line description each. '
       + 'Call it before `skill` when the task may match a skill.',
     parameters: { type: 'object', properties: {} },
@@ -233,12 +287,12 @@ function createListSkillsTool(ctx) {
     },
     async execute(_args, exec) {
       if (exec.agent === undefined) throw new Error('list_skills requires a calling agent')
-      const cwd = await ctx.workingDirectory.ensure(exec.agent, exec.signal)
-      const snapshot = await ctx.skills.snapshot({ cwd, signal: exec.signal, scope: exec.agent })
-      const skills = snapshot.skills.filter(isModelInvocable)
+      const lookup = await lookupFor(ctx, exec.agent, exec.signal)
+      const snapshot = await ctx.skills.snapshot(lookup)
+      const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && usable(ctx, lookup, skill))
       const lines = skills.map(skill => `- \`${skill.name}\`: ${describe(skill)}`)
       const userOnly = snapshot.skills.some(skill =>
-        !isModelInvocable(skill) && skill?.invocation?.userInvocable === true)
+        !isModelInvocable(skill) && skill?.invocation?.userInvocable === true && usable(ctx, lookup, skill))
       const parts = [lines.length === 0
         ? userOnly
           ? 'No model-invocable skills are available in this session. User-only skills can still be invoked with `/name`.'
@@ -253,8 +307,10 @@ function createListSkillsTool(ctx) {
 /**
  * Register the on-demand skill tools for agents whose session has no catalog
  * yet. The `skill` name is registered in the agent's own scope, which shadows
- * the preset's stock tool; that shadow is what keeps the stock catalog from
- * being published.
+ * the preset's stock tool. DSH releases whose stock catalog listener checks
+ * tool visibility skip catalog publication because of that shadow; releases
+ * whose listener is unconditional (0.3.0+) are handled by the pre-step
+ * catalog filter registered below.
  * @param ctx - host context carrying tools, skills, and working directory.
  */
 export function apply(ctx) {
@@ -330,6 +386,23 @@ export function apply(ctx) {
   ctx.on('agent/disposed', ({ agent }) => {
     disposeFiber(agent)
   })
+
+  // DSH 0.3.0's stock tool-skill publishes the catalog listener unconditionally
+  // for every agent under its scope (the identity check on its own tool was
+  // dropped), so the shadow tool no longer suppresses it. Filter stock catalog
+  // messages out of the pre-step decision before the agent loop persists them
+  // or sends them to the model. This host-level listener is untagged (admitted
+  // for every agent) and prepended so it wraps every listener registered later,
+  // including the stock preset's.
+  ctx.on('agent/pre-step', async ({ agent }, next) => {
+    const decision = await next()
+    if (!fibers.has(agent) || decision?.kind !== 'enter' || !Array.isArray(decision.messages)) {
+      return decision
+    }
+    const messages = decision.messages.filter(message => message?.source?.kind !== 'skill-catalog')
+    if (messages.length === decision.messages.length) return decision
+    return { ...decision, messages }
+  }, { prepend: true })
 
   ctx.effect(() => () => {
     const pending = [...fibers.keys()]

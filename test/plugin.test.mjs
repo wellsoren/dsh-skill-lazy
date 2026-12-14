@@ -202,3 +202,81 @@ test('repeated creation is idempotent and disposal allows a fresh install', asyn
   await h.handlers.get('agent/disposed')({ agent })
   assert.deepEqual(await created(h, agent), ['list_skills', 'skill'])
 })
+
+test('pre-step hook is prepended and filters catalogs only for installed agents', async () => {
+  const h = harness({ skills })
+  assert.equal(h.handlerOptions.get('agent/pre-step')?.prepend, true)
+  const installed = agentFor([])
+  await created(h, installed)
+  const other = agentFor([])
+  const signal = new AbortController().signal
+  const catalog = { id: 'c1', source: { kind: 'skill-catalog' } }
+  const keep = { id: 'u1', source: { kind: 'user' } }
+  const enter = async () => ({ kind: 'enter', messages: [catalog, keep] })
+  const handler = h.handlers.get('agent/pre-step')
+  const filtered = await handler({ agent: installed, messages: [], signal }, enter)
+  assert.deepEqual(filtered, { kind: 'enter', messages: [keep] })
+  const untouched = await handler({ agent: other, messages: [], signal }, enter)
+  assert.deepEqual(untouched, { kind: 'enter', messages: [catalog, keep] })
+  const rejected = await handler({ agent: installed, messages: [], signal }, async () => ({ kind: 'reject' }))
+  assert.deepEqual(rejected, { kind: 'reject' })
+})
+
+test('lookups pass the agent host and filter skills to that host when switching is off', async () => {
+  const hostSkills = [
+    {
+      name: 'remote',
+      description: 'Remote.',
+      provider: 'p',
+      invocation: { modelInvocable: true, userInvocable: true },
+      resourceBase: { kind: 'directory', path: '/remote/a', host: 'remote-1' },
+    },
+    {
+      name: 'other',
+      description: 'Other.',
+      provider: 'p',
+      invocation: { modelInvocable: true, userInvocable: true },
+      resourceBase: { kind: 'directory', path: '/other/a', host: 'other' },
+    },
+    {
+      name: 'url',
+      description: 'URL.',
+      provider: 'p',
+      invocation: { modelInvocable: true, userInvocable: true },
+      resourceBase: { kind: 'url', url: 'https://e.test/a' },
+    },
+  ]
+  let seenLookup
+  const h = harness({
+    skills: hostSkills,
+    snapshot: async lookup => { seenLookup = lookup; return { skills: hostSkills, complete: true } },
+    toolExecHosts: { allowHostSwitch: false },
+    workingDirectoryHost: () => ({ cwd: '/remote/work', id: 'remote-1' }),
+  })
+  const agent = agentFor([])
+  await created(h, agent)
+  const { list, skill } = toolsOf(h)
+  const out = await list.execute({}, exec(agent))
+  assert.deepEqual(seenLookup, { cwd: '/remote/work', host: 'remote-1', signal: exec(agent).signal, scope: agent })
+  assert.match(out.text, /`remote`/)
+  assert.match(out.text, /`url`/)
+  assert.doesNotMatch(out.text, /`other`/)
+  const loaded = await skill.execute({ name: 'remote' }, exec(agent))
+  assert.deepEqual(loaded.resourceBase, { kind: 'directory', path: '/remote/a' })
+  const rendered = skill.output.render({}, loaded)[0].text
+  assert.match(rendered, /Base directory for this skill: \/remote\/a\n/)
+  await assert.rejects(() => skill.execute({ name: 'other' }, exec(agent)), /unknown or no longer available/)
+})
+
+test('located names the host only when switching is allowed', async () => {
+  const h = harness({
+    skills,
+    toolExecHosts: { allowHostSwitch: true, localAlias: 'local' },
+  })
+  const agent = agentFor([])
+  await created(h, agent)
+  const { skill } = toolsOf(h)
+  const loaded = await skill.execute({ name: 'alpha' }, exec(agent))
+  assert.deepEqual(loaded.resourceBase, { kind: 'directory', path: '/tmp/fake-alpha', host: 'local' })
+  assert.match(skill.output.render({}, loaded)[0].text, /Base directory for this skill: \/tmp\/fake-alpha on host "local"/)
+})
