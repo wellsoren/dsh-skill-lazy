@@ -9,21 +9,37 @@ export const DSH_INTERNALS = process.env.DSH_INTERNAL_MODULES
   ?? '/usr/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai'
 
 /** Build a fake host context plus the plugin's handlers. */
-export function harness({ stock = true, skills = [], snapshot, gates } = {}) {
+export function harness({
+  stock = true,
+  skills = [],
+  snapshot,
+  gates,
+  toolExecHosts,
+  workingDirectoryHost,
+} = {}) {
   const registered = []
   const handlers = new Map()
+  const handlerOptions = new Map()
   const warnings = []
   const cleanups = []
   const ctx = {
     logger: { warn: (...args) => warnings.push(args.join(' ')), info() {}, error() {} },
-    on(name, handler) { handlers.set(name, handler); return () => {} },
+    on(name, handler, options) {
+      handlers.set(name, handler)
+      handlerOptions.set(name, options)
+      return () => {}
+    },
     effect(fn) {
       const cleanup = fn()
       cleanups.push(cleanup)
       return () => { void cleanup?.() }
     },
+    get(name) {
+      return name === 'toolExecHosts' ? toolExecHosts : undefined
+    },
     workingDirectory: {
       ensure: async agent => (agent === undefined ? undefined : process.cwd()),
+      ...(workingDirectoryHost === undefined ? {} : { host: workingDirectoryHost }),
     },
     skills: {
       list: async () => skills,
@@ -39,7 +55,7 @@ export function harness({ stock = true, skills = [], snapshot, gates } = {}) {
     },
   }
   plugin.apply(ctx)
-  return { ctx, registered, handlers, warnings, cleanups }
+  return { ctx, registered, handlers, handlerOptions, warnings, cleanups }
 }
 
 /** Build a fake agent whose session answers history queries from `events`. */

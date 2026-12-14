@@ -1,6 +1,6 @@
 # dsh-skill-lazy — load skills on demand instead of injecting a catalog at session start
 
-Version: **0.1.1** · Verified on: **Linux · DSH 0.2.2-rc.5 · Node 24**
+Version: **0.1.2** · Verified on: **DSH 0.3.0-rc.2 (Windows)** · History: **DSH 0.2.2-rc.5 (Linux · Node 24)**
 
 ## What it does
 
@@ -46,9 +46,9 @@ Uninstall from **Plugins** (disable or remove). New sessions return to the stock
 
 ## Requirements
 
-- DSH **0.2.2-rc.5** (`@deepseek-ai/dsh`), Node **24**; `engines.dsh` requires `>=0.2.2-rc.5 <0.3.0-0`.
+- DSH **0.2.2-rc.5 ~ 0.3.x** (`@deepseek-ai/dsh`); `engines.dsh` requires `>=0.2.2-rc.5 <0.4.0-0`. DSH 0.2.2-rc.5 uses Node **24**; 0.3.0-rc.2 passes the automated test suite.
 - Uses host services only: `skills`, `tools`, `workingDirectory`; no npm dependencies.
-- Verified on Linux with the Web profile (standard preset). Other platforms/presets are **not verified**.
+- Verified: DSH 0.3.0-rc.2 (Windows, test suite against the real Cordis scope, `ToolsService`, native registry, and stock `tool-skill` pre-step listener); DSH 0.2.2-rc.5 (Linux, Web profile, standard preset). Other platforms/presets are **not verified**.
 - Reads no credential files and needs no configuration.
 
 ## Boundaries and limits
@@ -56,7 +56,7 @@ Uninstall from **Plugins** (disable or remove). New sessions return to the stock
 - Applies by **session history**: a session that has never published a **readable** `<available_skills>` catalog gets the tools (new sessions, resumed sessions that were created but never received a catalog, and fork children whose seed has no catalog). A session that already published a catalog keeps the stock behavior, so no misleading replacement catalog is appended to old history.
 - Installation also requires the stock `skill` tool to be visible for that agent; when a preset does not mount `tool-skill` or `tools.restrict` hides `skill`, the plugin registers nothing and does not widen that preset's tool surface.
 - It neither removes nor hides skills; it replaces the catalog with tools.
-- The mechanism requires the stock `tool-skill` to stay mounted: the plugin suppresses the catalog by shadowing the `skill` tool name. If DSH changes that visibility rule, re-verify (see `Instructions.md`).
+- The mechanism requires the stock `tool-skill` to stay mounted: 0.2.x suppresses the catalog by shadowing the `skill` tool name; in 0.3.0+ the stock listener no longer checks tool identity, so a prepended `agent/pre-step` listener filters `skill-catalog` messages out before they reach the model or history. Re-verify if DSH changes visibility or pre-step semantics (see `Instructions.md`).
 - If the plugin fails to activate, the stock behavior returns and nothing is lost.
 - The plugin panel's title, description, and icon are exported per the resource checklist, but their **rendering has not been checked in a browser**.
 - Full boundary table and verification methods: [`Instructions.md`](Instructions.md).
@@ -69,7 +69,7 @@ Uninstall from **Plugins** (disable or remove). New sessions return to the stock
 
 ## Notes
 
-- After a DSH upgrade, re-check: no `<available_skills>` on a new session, and `list_skills` works. If upstream changes the visibility rule, the plugin falls back to stock silently.
+- After a DSH upgrade, re-check: no `<available_skills>` on a new session, and `list_skills` works. If upstream changes tool visibility or the pre-step hook order, catalog filtering may stop working and need adaptation.
 - Compatible with `disable-model-invocation`: user-only skills stay out of `list_skills` but remain callable via `/name`.
 - Coexists with other skill plugins as long as they do not rename the `skill` tool.
 
