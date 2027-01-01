@@ -1,6 +1,6 @@
 # dsh-skill-lazy — load skills on demand instead of injecting a catalog at session start
 
-Version: **0.1.3** · Verified on: **DSH 0.4.0-rc.2 (Windows)** · History: **DSH 0.3.0-rc.2 (Windows), DSH 0.2.2-rc.5 (Linux · Node 24)**
+Version: **0.1.4** · Verified on: **DSH 0.4.0-rc.2 (Windows)** · History: **DSH 0.3.0-rc.2 (Windows), DSH 0.2.2-rc.5 (Linux · Node 24)**
 
 ## What it does
 

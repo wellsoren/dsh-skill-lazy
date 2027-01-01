@@ -42,7 +42,7 @@ patch 方言对 `config` 是**整体替换、不深合并**。要在 preset 内�
 
 ## 3. 配置
 
-0.1.3 没有配置项。插件不读写 profile 配置，也不依赖 `catalogDescriptionMaxLength`（目录已不存在）。
+0.1.4 没有配置项。插件不读写 profile 配置，也不依赖 `catalogDescriptionMaxLength`（目录已不存在）。
 
 ## 4. 边界表
 

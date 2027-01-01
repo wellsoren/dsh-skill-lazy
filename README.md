@@ -1,6 +1,6 @@
 # dsh-skill-lazy — 让 skill 按需加载，而不是在会话启动时注入目录
 
-当前版本：**0.1.3** · 已验证：**DSH 0.4.0-rc.2（Windows）** · 历史验证：**DSH 0.3.0-rc.2（Windows）、DSH 0.2.2-rc.5（Linux · Node 24）**
+当前版本：**0.1.4** · 已验证：**DSH 0.4.0-rc.2（Windows）** · 历史验证：**DSH 0.3.0-rc.2（Windows）、DSH 0.2.2-rc.5（Linux · Node 24）**
 
 ## 简介与作用
 

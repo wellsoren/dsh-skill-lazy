@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-lazy",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Load DSH skills on demand instead of injecting a skill catalog at session start",
   "type": "module",
   "main": "./index.js",

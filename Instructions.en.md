@@ -42,7 +42,7 @@ Patch config is replaced wholesale, never deep-merged. Removing the `tool-skill`
 
 ## 3. Configuration
 
-Version 0.1.3 has no options. The plugin reads and writes no profile configuration and no longer depends on `catalogDescriptionMaxLength` (there is no catalog).
+Version 0.1.4 has no options. The plugin reads and writes no profile configuration and no longer depends on `catalogDescriptionMaxLength` (there is no catalog).
 
 ## 4. Boundary table
 
