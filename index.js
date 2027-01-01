@@ -40,48 +40,77 @@ function isModelInvocable(skill) {
   return skill?.invocation?.modelInvocable === true
 }
 
-/** The execution-host registry, when the host exposes it (DSH 0.3+). */
-function execHosts(ctx) {
-  return typeof ctx.get === 'function' ? ctx.get('toolExecHosts') : undefined
+/**
+ * Execution-host policy adapter: reads `execHostPolicy` on DSH 0.3.0-rc.3+ /
+ * 0.4.x (`canSwitchHosts(session)`), falling back to `toolExecHosts`
+ * (`allowHostSwitch`) on DSH 0.3.0-rc.2.
+ */
+function hostPolicy(ctx) {
+  if (typeof ctx.get !== 'function') return undefined
+  const policy = ctx.get('execHostPolicy')
+  if (policy !== undefined && typeof policy.canSwitchHosts === 'function') {
+    return {
+      canSwitch: session => policy.canSwitchHosts(session),
+      localAlias: policy.localAlias,
+    }
+  }
+  const legacy = ctx.get('toolExecHosts')
+  if (legacy !== undefined) {
+    return {
+      canSwitch: () => legacy.allowHostSwitch,
+      localAlias: legacy.localAlias,
+    }
+  }
+  return undefined
 }
 
 /**
  * Skill view options for one agent, matching the stock `tool-skill` lookup:
- * a known execution host names its cwd and host handle; otherwise the agent's
- * working directory is ensured on the local host.
+ * a known execution host names its cwd, host handle, and `hostIsOnlyMachine`;
+ * otherwise the agent's working directory is ensured on the local host.
  * @param ctx - host context carrying workingDirectory.
  * @param agent - calling agent, or undefined for the agent-less global lookup.
  * @param signal - abort signal.
  */
 async function lookupFor(ctx, agent, signal) {
-  if (agent === undefined) return { signal }
+  if (agent === undefined) return { options: { signal }, switchable: false, localAlias: undefined }
+  const policy = hostPolicy(ctx)
+  const canSwitch = policy?.canSwitch(agent.session)
+  const switchable = canSwitch === true
+  const hostIsOnlyMachine = canSwitch === false
   const workingDirectory = ctx.workingDirectory
   const host = typeof workingDirectory.host === 'function'
     ? workingDirectory.host(agent.session)
     : undefined
-  if (host !== undefined) return { cwd: host.cwd, host: host.id, signal, scope: agent }
+  if (host !== undefined) {
+    return {
+      options: { cwd: host.cwd, host: host.id, hostIsOnlyMachine, signal, scope: agent },
+      switchable,
+      localAlias: policy?.localAlias,
+    }
+  }
   const cwd = await workingDirectory.ensure(agent, signal)
-  return { cwd, signal, scope: agent }
+  return { options: { cwd, signal, scope: agent }, switchable, localAlias: policy?.localAlias }
 }
 
 /** Whether a skill can be used from the agent's current execution host. */
-function usable(ctx, lookup, skill) {
-  if (lookup.host === undefined || execHosts(ctx)?.allowHostSwitch !== false) return true
+function usable(lookup, skill) {
+  if (lookup.options.host === undefined || lookup.options.hostIsOnlyMachine !== true) return true
   const base = skill.resourceBase
   return base === undefined
     || base.kind === 'url'
-    || (base.kind === 'directory' && base.host === lookup.host)
+    || (base.kind === 'directory' && base.host === lookup.options.host)
 }
 
 /** The output resourceBase for a loaded skill, naming a host only when switchable. */
-function located(ctx, base) {
+function located(lookup, base) {
   if (base === undefined) return {}
   if (base.kind !== 'directory') return { resourceBase: { ...base } }
-  const hosts = execHosts(ctx)
-  if (hosts?.allowHostSwitch !== true) {
+  const host = base.host ?? lookup.localAlias
+  if (!lookup.switchable || host === undefined) {
     return { resourceBase: { kind: 'directory', path: base.path } }
   }
-  return { resourceBase: { kind: 'directory', path: base.path, host: base.host ?? hosts.localAlias } }
+  return { resourceBase: { kind: 'directory', path: base.path, host } }
 }
 
 /** Whether an event is a stock skill catalog message. */
@@ -249,19 +278,19 @@ function createSkillTool(ctx) {
       const requested = typeof args?.name === 'string' ? args.name : ''
       if (!SKILL_NAME.test(requested)) throw new Error(`invalid skill name "${requested}"`)
       const lookup = await lookupFor(ctx, exec.agent, exec.signal)
-      const summary = (await ctx.skills.list(lookup))
-        .find(skill => skill.name === requested && usable(ctx, lookup, skill))
+      const summary = (await ctx.skills.list(lookup.options))
+        .find(skill => skill.name === requested && usable(lookup, skill))
       if (summary === undefined) throw new Error(`skill "${requested}" is unknown or no longer available`)
       if (!isModelInvocable(summary)) throw new Error(`skill "${requested}" is not available for model invocation`)
-      const skill = await ctx.skills.get(requested, lookup)
-      if (skill === undefined || !usable(ctx, lookup, skill)) {
+      const skill = await ctx.skills.get(requested, lookup.options)
+      if (skill === undefined || !usable(lookup, skill)) {
         throw new Error(`skill "${requested}" is unknown or no longer available`)
       }
       if (!isModelInvocable(skill)) throw new Error(`skill "${requested}" is not available for model invocation`)
       return {
         name: skill.name,
         provider: skill.provider,
-        ...located(ctx, skill.resourceBase),
+        ...located(lookup, skill.resourceBase),
         content: skill.content,
       }
     },
@@ -288,11 +317,11 @@ function createListSkillsTool(ctx) {
     async execute(_args, exec) {
       if (exec.agent === undefined) throw new Error('list_skills requires a calling agent')
       const lookup = await lookupFor(ctx, exec.agent, exec.signal)
-      const snapshot = await ctx.skills.snapshot(lookup)
-      const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && usable(ctx, lookup, skill))
+      const snapshot = await ctx.skills.snapshot(lookup.options)
+      const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && usable(lookup, skill))
       const lines = skills.map(skill => `- \`${skill.name}\`: ${describe(skill)}`)
       const userOnly = snapshot.skills.some(skill =>
-        !isModelInvocable(skill) && skill?.invocation?.userInvocable === true && usable(ctx, lookup, skill))
+        !isModelInvocable(skill) && skill?.invocation?.userInvocable === true && usable(lookup, skill))
       const parts = [lines.length === 0
         ? userOnly
           ? 'No model-invocable skills are available in this session. User-only skills can still be invoked with `/name`.'

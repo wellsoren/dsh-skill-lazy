@@ -1,6 +1,6 @@
 # dsh-skill-lazy — 让 skill 按需加载，而不是在会话启动时注入目录
 
-当前版本：**0.1.2** · 已验证：**DSH 0.3.0-rc.2（Windows）** · 历史验证：**DSH 0.2.2-rc.5（Linux · Node 24）**
+当前版本：**0.1.3** · 已验证：**DSH 0.4.0-rc.2（Windows）** · 历史验证：**DSH 0.3.0-rc.2（Windows）、DSH 0.2.2-rc.5（Linux · Node 24）**
 
 ## 简介与作用
 
@@ -46,9 +46,9 @@ DSH 默认会在每个新会话的第一次请求前，向上下文注入一条 
 
 ## 依赖和环境
 
-- DSH **0.2.2-rc.5 ~ 0.3.x**（`@deepseek-ai/dsh`），`engines.dsh` 要求 `>=0.2.2-rc.5 <0.4.0-0`；0.2.2-rc.5 使用 Node **24**，0.3.0-rc.2 已通过自动化测试。
+- DSH **0.2.2-rc.5 ~ 0.4.x**（`@deepseek-ai/dsh`），`engines.dsh` 要求 `>=0.2.2-rc.5 <0.5.0-0`；0.2.2-rc.5 使用 Node **24**，0.3.0-rc.2 与 0.4.0-rc.2 已通过自动化测试。
 - 仅依赖宿主已有服务：`skills`、`tools`、`workingDirectory`；不引入第三方 npm 依赖。
-- 已验证：DSH 0.3.0-rc.2（Windows，插件测试集对真实 Cordis 作用域、`ToolsService`、native registry 与 stock `tool-skill` 的 pre-step 监听器）；DSH 0.2.2-rc.5（Linux + Web profile，标准 preset）。其它平台/预设**尚未验证**。
+- 已验证：DSH 0.4.0-rc.2（Windows，插件测试集对真实 Cordis 作用域、`ToolsService`、native registry、`dsh-skill` 渲染器与 stock `tool-skill` pre-step 监听器）；DSH 0.3.0-rc.2（Windows）；DSH 0.2.2-rc.5（Linux + Web profile，标准 preset）。其它平台/预设**尚未验证**。
 - 不读取任何凭据文件，不需要额外配置。
 
 ## 边界和限制

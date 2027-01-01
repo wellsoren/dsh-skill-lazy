@@ -1,6 +1,6 @@
 # dsh-skill-lazy — load skills on demand instead of injecting a catalog at session start
 
-Version: **0.1.2** · Verified on: **DSH 0.3.0-rc.2 (Windows)** · History: **DSH 0.2.2-rc.5 (Linux · Node 24)**
+Version: **0.1.3** · Verified on: **DSH 0.4.0-rc.2 (Windows)** · History: **DSH 0.3.0-rc.2 (Windows), DSH 0.2.2-rc.5 (Linux · Node 24)**
 
 ## What it does
 
@@ -46,9 +46,9 @@ Uninstall from **Plugins** (disable or remove). New sessions return to the stock
 
 ## Requirements
 
-- DSH **0.2.2-rc.5 ~ 0.3.x** (`@deepseek-ai/dsh`); `engines.dsh` requires `>=0.2.2-rc.5 <0.4.0-0`. DSH 0.2.2-rc.5 uses Node **24**; 0.3.0-rc.2 passes the automated test suite.
+- DSH **0.2.2-rc.5 ~ 0.4.x** (`@deepseek-ai/dsh`); `engines.dsh` requires `>=0.2.2-rc.5 <0.5.0-0`. DSH 0.2.2-rc.5 uses Node **24**; 0.3.0-rc.2 and 0.4.0-rc.2 pass the automated test suite.
 - Uses host services only: `skills`, `tools`, `workingDirectory`; no npm dependencies.
-- Verified: DSH 0.3.0-rc.2 (Windows, test suite against the real Cordis scope, `ToolsService`, native registry, and stock `tool-skill` pre-step listener); DSH 0.2.2-rc.5 (Linux, Web profile, standard preset). Other platforms/presets are **not verified**.
+- Verified: DSH 0.4.0-rc.2 (Windows, test suite against the real Cordis scope, `ToolsService`, native registry, `dsh-skill` renderer, and stock `tool-skill` pre-step listener); DSH 0.3.0-rc.2 (Windows); DSH 0.2.2-rc.5 (Linux, Web profile, standard preset). Other platforms/presets are **not verified**.
 - Reads no credential files and needs no configuration.
 
 ## Boundaries and limits

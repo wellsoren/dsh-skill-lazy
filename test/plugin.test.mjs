@@ -257,7 +257,7 @@ test('lookups pass the agent host and filter skills to that host when switching 
   await created(h, agent)
   const { list, skill } = toolsOf(h)
   const out = await list.execute({}, exec(agent))
-  assert.deepEqual(seenLookup, { cwd: '/remote/work', host: 'remote-1', signal: exec(agent).signal, scope: agent })
+  assert.deepEqual(seenLookup, { cwd: '/remote/work', host: 'remote-1', hostIsOnlyMachine: true, signal: exec(agent).signal, scope: agent })
   assert.match(out.text, /`remote`/)
   assert.match(out.text, /`url`/)
   assert.doesNotMatch(out.text, /`other`/)
@@ -279,4 +279,65 @@ test('located names the host only when switching is allowed', async () => {
   const loaded = await skill.execute({ name: 'alpha' }, exec(agent))
   assert.deepEqual(loaded.resourceBase, { kind: 'directory', path: '/tmp/fake-alpha', host: 'local' })
   assert.match(skill.output.render({}, loaded)[0].text, /Base directory for this skill: \/tmp\/fake-alpha on host "local"/)
+})
+
+test('uses execHostPolicy.canSwitchHosts and passes hostIsOnlyMachine on DSH 0.4+', async () => {
+  const hostSkills = [
+    {
+      name: 'remote',
+      description: 'Remote.',
+      provider: 'p',
+      invocation: { modelInvocable: true, userInvocable: true },
+      resourceBase: { kind: 'directory', path: '/remote/a', host: 'remote-1' },
+    },
+    {
+      name: 'other',
+      description: 'Other.',
+      provider: 'p',
+      invocation: { modelInvocable: true, userInvocable: true },
+      resourceBase: { kind: 'directory', path: '/other/a', host: 'other' },
+    },
+  ]
+  let seenLookup
+  let seenSession
+  const agent = agentFor([])
+  const h = harness({
+    skills: hostSkills,
+    snapshot: async lookup => { seenLookup = lookup; return { skills: hostSkills, complete: true } },
+    execHostPolicy: {
+      canSwitchHosts: session => { seenSession = session; return false },
+      localAlias: 'local',
+    },
+    workingDirectoryHost: () => ({ cwd: '/remote/work', id: 'remote-1' }),
+  })
+  await created(h, agent)
+  const { list, skill } = toolsOf(h)
+  const out = await list.execute({}, exec(agent))
+  assert.equal(seenSession, agent.session)
+  assert.deepEqual(seenLookup, { cwd: '/remote/work', host: 'remote-1', hostIsOnlyMachine: true, signal: exec(agent).signal, scope: agent })
+  assert.match(out.text, /`remote`/)
+  assert.doesNotMatch(out.text, /`other`/)
+  const loaded = await skill.execute({ name: 'remote' }, exec(agent))
+  assert.deepEqual(loaded.resourceBase, { kind: 'directory', path: '/remote/a' })
+})
+
+test('execHostPolicy names localAlias and sets hostIsOnlyMachine=false when switching is allowed', async () => {
+  let seenLookup
+  const agent = agentFor([])
+  const h = harness({
+    skills,
+    snapshot: async lookup => { seenLookup = lookup; return { skills, complete: true } },
+    execHostPolicy: {
+      canSwitchHosts: () => true,
+      localAlias: 'local-host',
+    },
+    workingDirectoryHost: () => ({ cwd: '/remote/work', id: 'remote-1' }),
+  })
+  await created(h, agent)
+  const { list, skill } = toolsOf(h)
+  await list.execute({}, exec(agent))
+  assert.equal(seenLookup.hostIsOnlyMachine, false)
+  const loaded = await skill.execute({ name: 'alpha' }, exec(agent))
+  assert.deepEqual(loaded.resourceBase, { kind: 'directory', path: '/tmp/fake-alpha', host: 'local-host' })
+  assert.match(skill.output.render({}, loaded)[0].text, /Base directory for this skill: \/tmp\/fake-alpha on host "local-host"/)
 })

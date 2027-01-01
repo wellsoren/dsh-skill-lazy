@@ -15,6 +15,7 @@ export function harness({
   snapshot,
   gates,
   toolExecHosts,
+  execHostPolicy,
   workingDirectoryHost,
 } = {}) {
   const registered = []
@@ -35,7 +36,9 @@ export function harness({
       return () => { void cleanup?.() }
     },
     get(name) {
-      return name === 'toolExecHosts' ? toolExecHosts : undefined
+      if (name === 'execHostPolicy') return execHostPolicy
+      if (name === 'toolExecHosts') return toolExecHosts
+      return undefined
     },
     workingDirectory: {
       ensure: async agent => (agent === undefined ? undefined : process.cwd()),

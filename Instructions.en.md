@@ -16,7 +16,7 @@ On every `agent/pre-step`, `tool-skill` (`@deepseek-ai/dsh-tool-skill`) snapshot
 - One host row (`dsh-skill-lazy`), no configuration.
 - It listens to `agent/created` and installs the two tools when the session history contains no **readable** `user/message` with `source.kind === 'skill-catalog'` **and** the stock `skill` tool resolves for that agent.
 - It registers two tools in the **agent scope** through `agent.ctx.inject(['tools'], …)`:
-  - `skill`: same name as the stock tool and declares `host: 'independent'`; on 0.2.x it shadows the preset's `tool-skill` definition. Loading mirrors the stock implementation: name validation, model-invocable checks, a host-aware lookup via `workingDirectory.host(agent.session)` / `ensure`, `toolExecHosts.allowHostSwitch` filtering and `resourceBase.host` rendering, `ctx.skills.get`, and `<skill_content>` output. Its output schema matches stock (including optional `host` on directory resources).
+  - `skill`: same name as the stock tool and declares `host: 'independent'`; on 0.2.x it shadows the preset's `tool-skill` definition. Loading mirrors the stock implementation: name validation, model-invocable checks, a host-aware lookup via `workingDirectory.host(agent.session)` / `ensure`, `execHostPolicy.canSwitchHosts(session)` with explicit `hostIsOnlyMachine` on DSH 0.3.0-rc.3+ / 0.4.x (falling back to `toolExecHosts.allowHostSwitch` on 0.3.0-rc.2), host filtering and `resourceBase.host` rendering, `ctx.skills.get`, and `<skill_content>` output. Its output schema matches stock (including optional `host` on directory resources).
   - `list_skills`: lists model-invocable skills on demand; descriptions are whitespace-normalized, clipped, and XML-escaped to stay one line.
 - A host-level `agent/pre-step` listener registered with `{ prepend: true }` awaits `next()` and, for agents that installed the tools, filters `source.kind === 'skill-catalog'` messages out of `decision.kind === 'enter'` `messages`. Other agents, rejected decisions, and non-catalog messages pass through untouched. Because the listener is untagged, Cordis admits it for every agent; `prepend` puts it outside the preset's stock listener so it sees the catalog after stock appends it. Filtered messages are never persisted (`dsh-agent-loop` persists only the final `decision.messages`) or sent to the model.
 - History rule: if a session already published a catalog, shadowing it would make the stock listener replace that catalog with a "no skills" update; such sessions are left alone. Sessions that never published one (new, resumed after a restart, or a fork seed without a catalog) get the tools.
@@ -42,7 +42,7 @@ Patch config is replaced wholesale, never deep-merged. Removing the `tool-skill`
 
 ## 3. Configuration
 
-Version 0.1.2 has no options. The plugin reads and writes no profile configuration and no longer depends on `catalogDescriptionMaxLength` (there is no catalog).
+Version 0.1.3 has no options. The plugin reads and writes no profile configuration and no longer depends on `catalogDescriptionMaxLength` (there is no catalog).
 
 ## 4. Boundary table
 
@@ -109,7 +109,7 @@ Single zero-dependency `index.js`:
 
 - constants: `DESCRIPTION_MAX`, `SKILL_NAME`;
 - `renderSkillContent` / `resourceHint` / escaping helpers, byte-identical to `@deepseek-ai/dsh-skill`;
-- `lookupFor` / `usable` / `located`: host-aware lookup through `workingDirectory.host`, and host filtering/hiding when host switching is disabled, matching stock 0.3.0;
+- `hostPolicy` / `lookupFor` / `usable` / `located`: host-aware lookup through `workingDirectory.host`; uses `execHostPolicy.canSwitchHosts(session)` with explicit `hostIsOnlyMachine` on DSH 0.3.0-rc.3+ / 0.4.x (falling back to `toolExecHosts.allowHostSwitch` on 0.3.0-rc.2), filtering and hiding host info when switching is disabled, matching stock behavior;
 - `hasPublishedCatalog`: scans newest-first through `eventAt` when available (stops at the first catalog), falls back to `snapshotEvents()`; only readable catalog records count, and unreadable history is treated as published (stock behavior);
 - `createSkillTool`, `createListSkillsTool`: hand-written JSON Schema, `render`, and `presentCall`, registered through `ctx.tools.register`;
 - `apply`: install on `agent/created`, clean up on `agent/disposed`, prepend the `agent/pre-step` catalog filter, and dispose everything on plugin unload.
@@ -125,5 +125,6 @@ Tool definitions are written by hand instead of importing `@deepseek-ai/dsh-tool
 
 ## 8. Upgrade and maintenance
 
-- After a DSH upgrade, verify: no `<available_skills>` on a new session, `list_skills` works, `/name` works, a resumed session with no catalog stays catalog-free, and `preset-minimal` is not widened. `package.json` declares `engines.dsh` `>=0.2.2-rc.5 <0.4.0-0`; the plugin manager should reject installs outside that range.
+- After a DSH upgrade, verify: no `<available_skills>` on a new session, `list_skills` works, `/name` works, a resumed session with no catalog stays catalog-free, and `preset-minimal` is not widened. `package.json` declares `engines.dsh` `>=0.2.2-rc.5 <0.5.0-0`; the plugin manager should reject installs outside that range.
+- DSH 0.3.0-rc.3 renamed `toolExecHosts` to `execHostPolicy` and removed `allowHostSwitch`; 0.1.3 adapts to `canSwitchHosts(session)` and passes `hostIsOnlyMachine` explicitly while keeping the 0.3.0-rc.2 fallback.
 - 0.3.0-rc.2 made the stock catalog listener unconditional, so this plugin now carries a prepended `agent/pre-step` filter; if upstream moves catalog publishing to another event or changes the `pre-step` waterfall order, adapt again.

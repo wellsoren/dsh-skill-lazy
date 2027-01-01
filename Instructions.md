@@ -16,7 +16,7 @@
 - 一个 host 行（`dsh-skill-lazy`），无配置。
 - 监听 `agent/created`：当该会话历史中从未出现**可读**的 `source.kind === 'skill-catalog'` `user/message`，且该 agent 视角下能解析到 stock `skill` 工具时，安装两个工具。
 - 通过 `agent.ctx.inject(['tools'], …)` 在 **agent 作用域**注册两个工具：
-  - `skill`：与默认值同名并声明 `host: 'independent'`，在 0.2.x 遮蔽 preset 里的 `tool-skill` 工具；加载逻辑与默认实现一致（校验名称、检查模型可调用、按 `workingDirectory.host(agent.session)` / `ensure` 解析 lookup、按 `toolExecHosts.allowHostSwitch` 过滤可用 skill 与渲染 `resourceBase.host`、`ctx.skills.get`、返回 `<skill_content>`）。输出 schema 与 stock 对齐（目录资源含可选 `host`）。
+  - `skill`：与默认值同名并声明 `host: 'independent'`，在 0.2.x 遮蔽 preset 里的 `tool-skill` 工具；加载逻辑与默认实现一致（校验名称、检查模型可调用、按 `workingDirectory.host(agent.session)` / `ensure` 解析 lookup、在 0.3.0-rc.3+ / 0.4.x 按 `execHostPolicy.canSwitchHosts(session)` 并传递 `hostIsOnlyMachine`，在 0.3.0-rc.2 回退 `toolExecHosts.allowHostSwitch`、按结果过滤可用 skill 与渲染 `resourceBase.host`、`ctx.skills.get`、返回 `<skill_content>`）。输出 schema 与 stock 对齐（目录资源含可选 `host`）。
   - `list_skills`：按需列出模型可调用的 skill；描述先做空白归一化、截断与 XML 转义，保持单行。
 - host 层监听 `agent/pre-step`（`{ prepend: true }`）并 `await next()`：仅对已安装工具的 agent，从 `decision.kind === 'enter'` 的 `messages` 中过滤 `source.kind === 'skill-catalog'` 消息；其余 agent、拒绝决策、非目录消息原样返回。该监听器未加作用域标签，按 Cordis 规则对所有 agent 生效；`prepend` 使其位于 preset 的 stock 监听器外层，从而在 stock 追加目录后完成过滤。被过滤的消息不会写入会话历史（`dsh-agent-loop` 只持久化最终 `decision.messages`），也不会发给模型。
 - 历史判定：已发布过目录的会话若再被遮蔽，stock 监听器会把原目录替换成“当前无 skill”的更新，因此这类会话一律不接管；从未发布目录的会话（新会话、重启后继续的会话、无目录的 fork）则接管。
@@ -42,7 +42,7 @@ patch 方言对 `config` 是**整体替换、不深合并**。要在 preset 内�
 
 ## 3. 配置
 
-0.1.2 没有配置项。插件不读写 profile 配置，也不依赖 `catalogDescriptionMaxLength`（目录已不存在）。
+0.1.3 没有配置项。插件不读写 profile 配置，也不依赖 `catalogDescriptionMaxLength`（目录已不存在）。
 
 ## 4. 边界表
 
@@ -111,7 +111,7 @@ npm test
 - `renderSkillContent` / `resourceHint` / 转义函数：与 `@deepseek-ai/dsh-skill` 的输出逐字一致；
 - `hasPublishedCatalog`：优先用 `eventAt` 从最新事件逆序扫描（找到目录即停），不可用时回退 `snapshotEvents()`；只认 entries 可读的目录，读不到历史时保守视为已发布（保持 stock）；
 - `createSkillTool`、`createListSkillsTool`：手写 JSON Schema、`render`、`presentCall`，直接交给 `ctx.tools.register`；
-- `lookupFor` / `usable` / `located`：按 `workingDirectory.host` 解析 host-aware lookup，并在关闭跨主机切换时过滤/隐藏 host 信息，与 stock 0.3.0 行为一致。
+- `hostPolicy` / `lookupFor` / `usable` / `located`：按 `workingDirectory.host` 解析 host-aware lookup；0.3.0-rc.3+ / 0.4.x 使用 `execHostPolicy.canSwitchHosts(session)` 并显式传入 `hostIsOnlyMachine`（0.3.0-rc.2 回退 `toolExecHosts.allowHostSwitch`），在不可切换时过滤并隐藏 host 信息，与 stock 行为一致。
 - `apply`：`agent/created` 安装、`agent/disposed` 清理、`agent/pre-step` 前置过滤 stock 目录、`ctx.effect` 兜底释放。
 
 手写工具定义而不 import `@deepseek-ai/dsh-tools`，是为了避免本地 bundle 为 DSH 内部包 pin 版本；注册契约只要求 `{ name, description, parameters, output: { schema, render } }`。
@@ -125,5 +125,6 @@ npm test
 
 ## 8. 升级与维护
 
-- DSH 升级后回归：新会话无 `<available_skills>`、`list_skills` 正常、`/name` 正常、无目录的 resume 无目录、`preset-minimal` 不被扩权。`package.json` 的 `engines.dsh` 是 `>=0.2.2-rc.5 <0.4.0-0`；超出范围时插件管理器应阻止安装/升级。
+- DSH 升级后回归：新会话无 `<available_skills>`、`list_skills` 正常、`/name` 正常、无目录的 resume 无目录、`preset-minimal` 不被扩权。`package.json` 的 `engines.dsh` 是 `>=0.2.2-rc.5 <0.5.0-0`；超出范围时插件管理器应阻止安装/升级。
+- 0.3.0-rc.3 起 `toolExecHosts` 改名为 `execHostPolicy` 且移除 `allowHostSwitch`；0.1.3 通过 `hostPolicy()` 适配 `canSwitchHosts(session)` 并显式传 `hostIsOnlyMachine`，同时保留对 `0.3.0-rc.2` 的回退。
 - 0.3.0-rc.2 已把 stock 目录监听器改为无条件发布，本插件新增 `agent/pre-step` 前置过滤承接；若上游再把目录发布改到别的事件或改掉 `pre-step` waterfall 顺序，需要重新适配。
